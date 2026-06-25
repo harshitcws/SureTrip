@@ -1,5 +1,101 @@
 This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
 
+# SureTrip railway data
+
+SureTrip reads train search, train details, live status, PNR, and seat availability through `src/services/railwayService.ts`.
+
+The app does not render bundled train, PNR, passenger, alert, or favorite demo data. Railway screens show real RapidAPI data when credentials are configured, and otherwise show an empty/error state. The MVP railway adapter is wired for RapidAPI's `IRCTC API` provider at `irctc-api4.p.rapidapi.com`.
+
+To enable real calls locally, expose your key as `SURETRIP_RAPIDAPI_KEY` before starting Metro:
+
+```sh
+SURETRIP_RAPIDAPI_KEY="YOUR_RAPIDAPI_KEY" npm start
+```
+
+If your React Native CLI bundle does not expose custom environment variables, temporarily put the key in `localRapidApiKey` inside `src/config/railwayApi.ts` for local MVP testing and keep it out of commits.
+
+If the app shows a 403 error, open the same RapidAPI `IRCTC API` page for the account that owns the key and click `Subscribe to Test`. A 403 from RapidAPI usually means the key is valid-looking but the account is not subscribed to that API, the key was rotated/expired, or the request is using a different RapidAPI host than the subscription.
+
+The app reads that key in `src/config/railwayApi.ts`:
+
+```ts
+const localRapidApiKey = '';
+const rapidApiKey = localRapidApiKey || readRuntimeConfig('SURETRIP_RAPIDAPI_KEY');
+
+export const railwayApiConfig = {
+  enabled: rapidApiKey.trim().length > 0,
+  provider: 'rapidapi',
+  baseUrl: 'https://irctc-api4.p.rapidapi.com',
+  apiKey: rapidApiKey,
+  apiHost: 'irctc-api4.p.rapidapi.com',
+  plan: 'free',
+  freeDailyLimit: 50,
+  endpoints: {
+    searchTrains: '/search.php',
+    trainDetails: '/train-schedule.php',
+    liveStatus: '/train-running-status.php',
+    pnrStatus: '/pnr-status.php',
+    seatAvailability: '/seat-availability.php',
+  },
+};
+```
+
+For a paid plan, set `plan: 'paid'`. The service then stops applying the local free daily limit and keeps using the provider for every request.
+
+## Firebase railway cache
+
+Railway API calls are cache-first through Firestore:
+
+- `railwayApiCache` stores raw RapidAPI responses with `expiresAtMs`.
+- `railwayStations` stores station `{code, name}` from `src/data/Stations_list.json`.
+- `railwayTrains` stores train `{code, name}` from `src/data/Trains_List.json`.
+- `railwayMeta/referenceData` tracks the last monthly station/train reference sync.
+
+TTL values live in `src/config/railwayApi.ts` under `cacheTtlMs`, so later you can shorten or extend cache duration without touching screen code. Current MVP defaults:
+
+- Train search: 6 hours
+- Train schedule: 30 days
+- Live status: 2 minutes
+- PNR status: 15 minutes
+- Seat availability: 30 minutes
+
+When a signed-in Firebase user opens the app, SureTrip checks `railwayMeta/referenceData`. If the current month is not synced, it uploads the local station and train JSON records to Firestore in batches. Other users in the same month reuse the same Firestore data.
+
+Suggested MVP Firestore rules:
+
+```txt
+match /railwayApiCache/{docId} {
+  allow read, write: if request.auth != null;
+}
+match /railwayStations/{docId} {
+  allow read, write: if request.auth != null;
+}
+match /railwayTrains/{docId} {
+  allow read, write: if request.auth != null;
+}
+match /railwayMeta/{docId} {
+  allow read, write: if request.auth != null;
+}
+```
+
+Do not commit RapidAPI keys. For production, move the RapidAPI call behind a small backend proxy so the mobile app never ships with the secret.
+
+See `docs/railway-api-rd.md` for the API comparison and launch recommendation.
+
+# Authentication setup
+
+Firebase Authentication, Google Sign-In, Apple Sign-In, and account deletion are wired in code.
+
+Before a production build:
+
+1. Add `google-services.json` to `android/app/`.
+2. Add `GoogleService-Info.plist` to `ios/SureTrip/` and include it in the Xcode target.
+3. Replace `REPLACE_WITH_FIREBASE_WEB_CLIENT_ID` in `src/config/auth.ts`.
+4. Enable Email/Password, Google, and Apple providers in Firebase Authentication.
+5. Configure Apple Sign-In capability and Google OAuth URL schemes in the native projects.
+
+The app includes a guest mode so UI testing can continue before Firebase credentials are added.
+
 # Getting Started
 
 > **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
